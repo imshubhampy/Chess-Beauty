@@ -1,0 +1,9 @@
+[Event "Quiet engine draw"]
+[Site "?"]
+[Date "2026.12.12"]
+[Round "?"]
+[White "Stockfish"]
+[Black "Stockfish"]
+[Result "1/2-1/2"]
+
+1. e4 c5 2. Nf3 g6 3. d4 Bg7 4. dxc5 Qa5+ 5. Nc3 Bxc3+ 6. bxc3 Qxc3+ 7. Bd2 Qxc5 8. Bd3 d6 9. O-O Nf6 10. Bh6 Ng4 11. Qd2 f6 12. h3 Ne5 13. Nxe5 dxe5 14. Rab1 Nc6 15. Rfd1 Nd4 16. Be3 Qc7 17. f4 O-O 18. fxe5 fxe5 19. Bh6 Rf6 20. c3 Ne6 21. Bc2 g5 22. Bxg5 Nxg5 23. Qxg5+ Rg6 24. Qe3 Be6 25. Bb3 Bxb3 26. Rxb3 b6 27. Kh2 h6 28. Rb2 Kh8 29. Rf1 Rc8 30. Rf7 Qd6 31. Rbf2 a5 32. Qf3 Rcg8 33. Qf5 a4 34. Rf8 Rxf8 35. Qxf8+ Rg8 36. Qf5 Rg6 37. Qc8+ Rg8 38. Qf5 Qc5 39. Qe6 Qd6 1/2-1/2
