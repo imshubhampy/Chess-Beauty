@@ -50,6 +50,27 @@ def test_classify_queen_sacrifice():
     assert classify_sacrifice(before, move, after, 8.0, [], 1.0) == "queen sacrifice"
 
 
+def test_pawn_sacrifice_is_reachable():
+    # e5 offers the pawn to ...dxe5 with no recapture available.
+    before = chess.Board("6k1/8/3p4/8/4P3/8/8/6K1 w - - 0 1")
+    move = before.parse_san("e5")
+    after = before.copy(stack=False)
+    after.push(move)
+    evidence = immediate_evidence(before, move, after, chess.WHITE)
+    assert evidence is not None
+    assert evidence["material_given"] >= 0.9
+    assert classify_sacrifice(before, move, after, evidence["material_given"], [], 0.0) == "pawn sacrifice"
+
+
+def test_defended_pawn_offer_is_not_a_sacrifice():
+    # dxe5 dxe5 is an even exchange, so offering the pawn loses nothing.
+    before = chess.Board("6k1/8/3p4/8/3PP3/8/8/6K1 w - - 0 1")
+    move = before.parse_san("e5")
+    after = before.copy(stack=False)
+    after.push(move)
+    assert immediate_evidence(before, move, after, chess.WHITE) is None
+
+
 def test_non_capture_has_zero_see():
     before = chess.Board()
     move = before.parse_san("e4")

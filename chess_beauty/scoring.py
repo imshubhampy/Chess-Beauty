@@ -76,7 +76,14 @@ def _tactical_category(records: list[MoveRecord]) -> CategoryScore:
         # motif frequency (which grows automatically with game length).
         strongest = sorted(events, reverse=True)[:3]
         event_quality = _mean(strongest)
-        density = min(100.0, len(strongest) * 12.0 + len(diversity) * 5.0)
+        distinctive = {
+            motif for record in records for motif in record.motifs
+            if motif not in {
+                "check", "capture", "hanging_piece", "winning_capture",
+                "promotion", "underpromotion", "en_passant",
+            }
+        }
+        density = min(100.0, len(strongest) * 8.0 + len(distinctive) * 5.0)
         score = _clamp(0.40 * event_quality + 0.40 * _peak(events) + 0.20 * density)
         rationale = (
             f"{len(events)} tactical moments with {len(diversity)} motif types; "
@@ -131,16 +138,27 @@ def _creativity_category(records: list[MoveRecord]) -> CategoryScore:
     # Common tactical motifs are evidence of tactics, not originality by
     # themselves. Give novelty credit to rarer ideas and unusual promotions.
     rare_motifs = {
-        "underpromotion", "en_passant", "windmill", "zwischenzug",
-        "queen_trap", "quiet_brilliancy", "king_hunt",
+        "underpromotion", "windmill", "zwischenzug",
+        "queen_trap", "quiet_brilliancy", "deflection",
+        "mate_threat", "stalemate_save",
     }
-    diversity = {motif for record in records for motif in record.motifs if motif in rare_motifs}
+    diversity = {
+        motif
+        for record in records
+        if record.details.get("outcome_sound") or "stalemate_save" in record.motifs
+        for motif in record.motifs
+        if motif in rare_motifs
+    }
     sacrifice_kinds = {record.sacrifice for record in records if record.sacrifice}
     sound_unusual_ideas = sum(
         1 for record in records
         if record.creative >= 18.0 and record.is_best_move and record.cpl is not None and record.cpl <= 30
     )
-    novelty = min(100.0, len(diversity) * 8.0 + len(sacrifice_kinds) * 9.0 + min(20.0, sound_unusual_ideas * 4.0))
+    unique_best_moves = sum(
+        1 for record in records
+        if record.is_best_move and float(record.details.get("multipv_gap_pp", 0.0) or 0.0) >= 25.0
+    )
+    novelty = min(100.0, len(diversity) * 8.0 + len(sacrifice_kinds) * 9.0 + min(20.0, sound_unusual_ideas * 4.0) + min(15.0, unique_best_moves * 5.0))
     score = _clamp(0.30 * _mean(events) + 0.35 * _peak(values) + 0.35 * novelty)
     rationale = (
         f"{len(events)} creative moments, {len(diversity)} uncommon motifs and "
@@ -196,13 +214,14 @@ def _harmony_category(records: list[MoveRecord]) -> CategoryScore:
     )
 
 
-def _precision_category(records: list[MoveRecord]) -> CategoryScore:
+def _precision_category(records: list[MoveRecord], engine_source: str = "stockfish") -> CategoryScore:
     values = [record.precision for record in records]
     best = sum(1 for record in records if record.is_best_move)
     best_rate = best / len(records) if records else 0.0
     score = _clamp(0.70 * _mean(values) + 0.30 * best_rate * 100.0)
+    evaluator = "Stockfish" if engine_source == "stockfish" else "the heuristic evaluator"
     rationale = (
-        f"{best} of {len(records)} moves match Stockfish's top choice. Precision is "
+        f"{best} of {len(records)} moves match {evaluator}'s top choice. Precision is "
         "weighted lightly because sound play alone does not make a game beautiful."
     )
     return CategoryScore(
@@ -264,14 +283,14 @@ def _endgame_category(records: list[MoveRecord]) -> CategoryScore:
     )
 
 
-def build_categories(records: list[MoveRecord]) -> list[CategoryScore]:
+def build_categories(records: list[MoveRecord], engine_source: str = "stockfish") -> list[CategoryScore]:
     return [
         _tactical_category(records),
         _sacrifice_category(records),
         _creativity_category(records),
         _strategic_category(records),
         _harmony_category(records),
-        _precision_category(records),
+        _precision_category(records, engine_source),
         _attacking_category(records),
         _endgame_category(records),
     ]
@@ -313,7 +332,9 @@ def final_score(categories: list[CategoryScore], records: list[MoveRecord], mome
     distinct_events = sum(1 for value in moment_scores if value >= 48.0)
     # The peak already carries the aesthetic evidence; additional distinct
     # moments add a small, bounded bonus instead of rescaling the peak down.
-    event_strength = _clamp(peak + min(12.0, max(0, distinct_events - 1) * 3.0))
+    # Keep the additional-event bonus observable even when the peak itself is
+    # already 100. The whole CBI is clamped at the end of this function.
+    event_strength = peak + min(12.0, max(0, distinct_events - 1) * 3.0)
     # Diminishing returns: repeated checks or repeated motif labels do not
     # accumulate linearly, and one brilliant move remains meaningful.
     score = 0.58 * weighted + 0.30 * event_strength + 0.12 * peak

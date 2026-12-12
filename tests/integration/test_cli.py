@@ -5,8 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from chess_beauty import cli as cli_module
-from chess_beauty.cli import main
+from chess_beauty.cli import build_parser, main
 
 PGN = """
 [Event "CLI test"]
@@ -98,6 +100,31 @@ def test_cli_score_only_prints_final_score(tmp_path: Path, capsys):
     output = capsys.readouterr().out.strip()
     assert output.endswith("/100")
     assert "Artistry scorecard" not in output
+
+
+def test_deterministic_option_uses_one_engine_thread(monkeypatch, tmp_path: Path):
+    pgn_path = tmp_path / "game.pgn"
+    pgn_path.write_text(PGN, encoding="utf-8")
+    seen = {}
+
+    def fake_analyze(game, **kwargs):
+        seen.update(kwargs)
+        return None
+
+    monkeypatch.setattr(cli_module, "analyze_game", fake_analyze)
+    code = main(["analyze", str(pgn_path), "--deterministic", "--no-console"])
+    assert code == 0
+    assert seen["threads"] == 1
+
+
+def test_cli_exposes_threads_and_rejects_invalid_analysis_limits():
+    parser = build_parser()
+    args = parser.parse_args(["analyze", "game.pgn", "--threads", "4"])
+    assert args.threads == 4
+    with pytest.raises(SystemExit):
+        parser.parse_args(["analyze", "game.pgn", "--depth", "0"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["analyze", "game.pgn", "--game", "-1"])
 
 
 def test_cli_uninstall_runs_pip(monkeypatch, capsys):

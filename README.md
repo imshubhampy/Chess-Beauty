@@ -18,31 +18,32 @@ keep **strength and beauty separate**: engine precision is deliberately the
 lightest-weighted dimension (3%), so flawless routine play does not dominate.
 
 ```text
-$ cbi analyze examples/opera.pgn
+$ cbi analyze examples/opera.pgn --deterministic
 Chess Beauty Index  Paul Morphy vs Duke Karl / Count Isouard
-84.3/100  Masterpiece  █████████████████░░░
+85.8/100  Masterpiece  █████████████████░░░
 
 Artistry scorecard
 ┌───────────────────────────┬───────┬────────┬─────────────┐
 │ Dimension                 │ Score │ Weight │             │
 ├───────────────────────────┼───────┼────────┼─────────────┤
-│ Tactical brilliance       │  86.8 │    19% │ ██████████░░│
+│ Tactical brilliance       │  82.4 │    19% │ ██████████░░│
 │ Sacrificial beauty        │  98.8 │    17% │ ████████████│
-│ Creativity and originality│  34.1 │    16% │ ████░░░░░░░░│
-│ Strategic depth           │  64.6 │    12% │ ████████░░░░│
-│ Piece harmony             │  54.1 │    10% │ ██████░░░░░░│
-│ Precision                 │  76.2 │     3% │ █████████░░░│
+│ Creativity and originality│  48.7 │    16% │ ██████░░░░░░│
+│ Strategic depth           │  55.2 │    12% │ ███████░░░░░│
+│ Piece harmony             │  53.4 │    10% │ ██████░░░░░░│
+│ Precision                 │  81.4 │     3% │ ██████████░░│
 │ Attacking artistry        │  60.0 │    14% │ ███████░░░░░│
 │ Endgame mastery           │   n/a │     9% │ not reached │
 └───────────────────────────┴───────┴────────┴─────────────┘
 
 Brightest moment 17. Bxd7+ Nxd7 Qb8+ Nxb8 Rd8# (100)
-Engine: Stockfish · depth 12 · 33 plies
+Engine: Stockfish · max depth 14 · 33 plies
 ```
 
-*Exact scores vary slightly with Stockfish version, depth, and thread count
-(a repeat run of the game above scored 84.0). Without Stockfish the built-in
-heuristic fallback scores the same game 83.1 — see [Stockfish](#stockfish-recommended).*
+*Scores vary with Stockfish version and depth. `--deterministic` uses one
+thread for more repeatable results on the same version. Without Stockfish the
+built-in heuristic fallback scores the same game 84.0 — see
+[Stockfish](#stockfish-recommended).*
 
 ## Table of Contents
 
@@ -175,16 +176,17 @@ Get-Content game.pgn | cbi analyze -
 Print only the number (handy for scripts):
 
 ```powershell
-cbi analyze examples/opera.pgn --score-only
-# 84.3/100
+cbi analyze examples/opera.pgn --deterministic --score-only
+# 85.8/100 (varies by Stockfish version)
 ```
 
 ## CLI reference
 
 ```text
 cbi analyze <pgn> [--game N] [--engine auto|none|PATH] [--depth N]
+                [--threads N]
                 [--json PATH] [--markdown PATH] [--moves]
-                [--score-only] [--no-console]
+                [--deterministic] [--score-only] [--no-console]
 cbi uninstall [--yes]
 cbi --version
 ```
@@ -194,11 +196,13 @@ cbi --version
 | `pgn` | PGN file path, or `-` to read from standard input. |
 | `--game N` | Zero-based index of the game to analyse (default `0`). |
 | `--engine auto\|none\|PATH` | Engine selection (default `auto`; see [Stockfish](#stockfish-recommended)). |
-| `--depth N` | Stockfish search depth (default `12`). Ignored by the heuristic fallback (depth 1). |
+| `--depth N` | Base Stockfish search depth (default `12`); tactical positions may search up to two plies deeper. Ignored by the heuristic fallback. |
+| `--threads N` | Stockfish thread count (default `2`); must be positive. |
+| `--deterministic` | Use one Stockfish thread for more repeatable results on the same engine version. |
 | `--json PATH` | Write the full JSON analysis, including per-move records. |
 | `--markdown PATH` | Write a Markdown report (scorecard, moments, summary, method). |
 | `--moves` | Add the per-move table to the Markdown report. |
-| `--score-only` | Print only the final score, e.g. `84.3/100`. |
+| `--score-only` | Print only the final score, e.g. `85.8/100` with the documented deterministic Stockfish run. |
 | `--no-console` | Suppress the console report (useful with `--json`/`--markdown`). |
 | `uninstall` | Remove CBI and the `cbi` command from this Python environment. |
 | `--yes`, `-y` | Skip the uninstall confirmation prompt. |
@@ -214,8 +218,9 @@ an out-of-range `--game` index, no games in the input, or an illegal move.
   footer. Dimensions the game never demonstrates (e.g. endgame mastery in a
   miniature) show as `n/a` / `not reached` instead of `0`.
 - **JSON** (`--json`) — everything the console shows plus ranked moments,
-  per-move records (evaluations, CPL, motifs, sacrifices, beauty score,
-  explanation), categories with rationales and evidence, and engine metadata.
+  per-move records (evaluations, scaled win-probability loss, raw centipawn
+  loss in `details.cp_loss`, motifs, sacrifices, beauty score, explanation),
+  categories with rationales and evidence, and engine metadata.
   Written with `--no-console` it is safe to consume headlessly.
 - **Markdown** (`--markdown`) — a shareable report: scorecard with *why* each
   dimension scored as it did, the most beautiful moments with evaluations and
@@ -238,7 +243,7 @@ because they provide little evidence of sustained artistry.
 | Creativity and originality | 16% | Non-obvious resources, rare motifs (windmills, underpromotions, quiet brilliancies…); engine accuracy alone does **not** count as originality. |
 | Strategic depth | 12% | Pawn structure, space, outposts, imbalances, tension, and long-term plans. |
 | Piece harmony | 10% | Coordination, mutual defence, mobility, rook connection, bishop-pair play, no trapped pieces. |
-| Precision | 3% | Engine agreement and low centipawn loss. Weighted lightly **on purpose**. |
+| Precision | 3% | Engine agreement and low win-probability loss. Weighted lightly **on purpose**. |
 | Attacking artistry | 14% | Sustained king pressure, checks, mating threats, and forcing play. |
 | Endgame mastery | 9% | King activity, passed pawns, technique, and conversion. |
 | **Total** | **100%** | |
@@ -285,9 +290,12 @@ CBI = clamp( (0.58 × weighted_dimensions
 1. **Parse** the PGN mainline and validate every move.
 2. **Evaluate** every position with Stockfish or the heuristic fallback.
 3. **Extract** per-move features: tactics, sacrifices, strategy, harmony,
-   attacking pressure, endgame quality, precision (CPL / best-move match).
+   attacking pressure, endgame quality, and precision from the win-probability
+   loss against the best line and the best-move match.
 4. **Detect combinations** as forcing sequences (checks + tactical ideas),
-   including delayed sacrifices and windmills.
+   including immediate delayed captures, windmills, underpromotions and
+   stalemate saves from clearly losing positions. Tactical motifs are
+   discounted when the move is unsupported by exchange or evaluation evidence.
 5. **Score** each of the eight dimensions from the aggregated evidence.
 6. **Cluster** the strongest moves into beautiful moments (top 5 by default).
 7. **Combine** dimensions, peak moments, and the substance factor into the CBI.
@@ -305,7 +313,7 @@ analysis = analyze_game(
     depth=12,
 )
 
-print(analysis.cbi, analysis.verdict)            # e.g. 84.3 Masterpiece
+print(analysis.cbi, analysis.verdict)            # e.g. 85.8 Masterpiece
 for category in analysis.categories:
     print(f"{category.label}: {category.score:.1f} (weight {category.weight:.0%})")
 
@@ -329,8 +337,8 @@ A `GameAnalysis` contains:
 | `cbi`, `verdict` | Final score (0–100, 1 decimal) and its verdict label. |
 | `categories` | Eight `CategoryScore` objects: score, weight, rationale, evidence moves, and an `applicable` flag (`False` → shown as `n/a`). |
 | `moments` | Ranked `Moment` objects: move sequence, motifs, sacrifice, evaluations, explanation. |
-| `moves` | Per-move `MoveRecord` objects: evals, CPL, motifs, sacrifices, per-dimension scores, beauty score, explanation. |
-| `engine_source`, `engine_depth`, `engine_path` | `"stockfish"` or `"heuristic"`, the depth used, and the engine path (if any). |
+| `moves` | Per-move `MoveRecord` objects: evals, scaled win-probability loss (`cpl` for compatibility), motifs, sacrifices, per-dimension scores, beauty score, explanation. |
+| `engine_source`, `engine_depth`, `engine_path` | `"stockfish"` or `"heuristic"`, the maximum depth searched, and the engine path (if any). |
 | `summary`, `score_bar` | Natural-language game summary and the 20-character bar. |
 
 `verdict_for(cbi)` maps any score to its verdict label.
@@ -355,7 +363,9 @@ chess_beauty/            # the package (import name: chess_beauty)
   strategy.py            # strategic, harmony, attacking and endgame features
   tactics.py             # tactical motif detection
 examples/                # sample PGN games (see below)
-tests/                   # pytest suite
+tests/
+  unit/                   # scoring, feature, motif, sacrifice and moment tests
+  integration/            # CLI, PGN, engine and seven-game regression tests
 pyproject.toml           # packaging, dependencies, cbi entry point, pytest config
 ```
 

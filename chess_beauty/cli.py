@@ -24,6 +24,26 @@ def _metric_bar(value: float, width: int = 12) -> str:
     return FILLED * filled + EMPTY * (width - filled)
 
 
+def _positive_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return parsed
+
+
+def _nonnegative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be 0 or greater")
+    return parsed
+
+
 def _print_report(analysis: GameAnalysis, console: Console, score_only: bool = False) -> None:
     if score_only:
         console.print(f"{analysis.cbi:.1f}/100")
@@ -132,7 +152,7 @@ def _markdown_report(analysis: GameAnalysis, include_moves: bool = False) -> str
     if include_moves:
         lines.append("## Move table")
         lines.append("")
-        lines.append("| Ply | Move | Eval | CPL | Motifs | Sacrifice | Beauty |")
+        lines.append("| Ply | Move | Eval | Loss (×10 pp) | Motifs | Sacrifice | Beauty |")
         lines.append("|---:|---|---:|---:|---|---|---:|")
         for record in analysis.moves:
             motifs = ", ".join(motif.replace("_", " ") for motif in record.motifs)
@@ -202,9 +222,14 @@ def build_parser() -> argparse.ArgumentParser:
     analyze = subparsers.add_parser("analyze", help="Analyze a PGN game")
     analyze.add_argument("pgn", help="Path to a PGN file, or - to read standard input")
     analysis_group = analyze.add_argument_group("analysis")
-    analysis_group.add_argument("--game", dest="game_index", type=int, default=0, help="Zero-based game index in the PGN (default 0)")
+    analysis_group.add_argument("--game", dest="game_index", type=_nonnegative_int, default=0, help="Zero-based game index in the PGN (default 0)")
     analysis_group.add_argument("--engine", default="auto", help="auto, none, or a path to Stockfish (default auto)")
-    analysis_group.add_argument("--depth", type=int, default=12, help="Stockfish search depth (default 12)")
+    analysis_group.add_argument("--depth", type=_positive_int, default=12, help="Stockfish search depth (default 12)")
+    analysis_group.add_argument("--threads", type=_positive_int, default=2, help="Stockfish threads (default 2)")
+    analysis_group.add_argument(
+        "--deterministic", action="store_true",
+        help="Use one Stockfish thread for more repeatable results",
+    )
     output_group = analyze.add_argument_group("output")
     output_group.add_argument("--json", dest="json_path", help="Write the full JSON analysis to this path")
     output_group.add_argument("--markdown", dest="markdown_path", help="Write a Markdown report to this path")
@@ -234,7 +259,12 @@ def main(argv: list[str] | None = None) -> int:
         text = _read_pgn(args.pgn)
         games = read_games(text=text)
         game = select_game(games, args.game_index)
-        analysis = analyze_game(game, engine_mode=args.engine, depth=args.depth)
+        analysis = analyze_game(
+            game,
+            engine_mode=args.engine,
+            depth=args.depth,
+            threads=1 if args.deterministic else args.threads,
+        )
 
         if not args.no_console:
             _print_report(analysis, console, score_only=args.score_only)

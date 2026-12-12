@@ -42,7 +42,7 @@ def analyze_game(
     records = build_records(moves, positions, evals)
     for record in records:
         record.explanation = explain_move(record)
-    categories = build_categories(records)
+    categories = build_categories(records, engine_source=source)
     moments = select_moments(records, top_n=top_n)
     cbi, verdict = final_score(categories, records, moments)
     summary = build_summary(cbi, verdict, categories, moments, len(records))
@@ -56,7 +56,11 @@ def analyze_game(
         moments=moments,
         moves=records,
         engine_source=source,
-        engine_depth=depth if source == "stockfish" else 1,
+        engine_depth=(
+            max((result.depth for result in evals.values()), default=depth)
+            if source == "stockfish"
+            else 1
+        ),
         engine_path=path,
         summary=summary,
         score_bar=_score_bar(cbi),

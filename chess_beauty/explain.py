@@ -28,8 +28,8 @@ MOTIF_TEXT = {
     "queen_trap": "traps the queen",
     "mate_threat": "creates a mating threat",
     "quiet_brilliancy": "finds a quiet but powerful idea",
+    "stalemate_save": "forces a stalemate to save a lost position",
     "combination": "forms part of a sustained forcing combination",
-    "king_hunt": "drives the enemy king across the board",
 }
 
 SACRIFICE_PURPOSE = {

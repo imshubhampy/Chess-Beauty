@@ -198,7 +198,12 @@ def _harmony(board: chess.Board, color: chess.Color) -> float:
     return max(0.0, min(100.0, score))
 
 
-def _richness(board: chess.Board) -> float:
+def _richness(
+    board: chess.Board,
+    space_white: float | None = None,
+    space_black: float | None = None,
+    outposts: int | None = None,
+) -> float:
     score = 40.0
     pawns_white = _pawns(board, chess.WHITE)
     pawns_black = _pawns(board, chess.BLACK)
@@ -221,16 +226,19 @@ def _richness(board: chess.Board) -> float:
         elif not white_pawns or not black_pawns:
             score += 1.2
     score += open_files * 1.5
-    outposts = _outposts(board, chess.WHITE) + _outposts(board, chess.BLACK)
+    if outposts is None:
+        outposts = _outposts(board, chess.WHITE) + _outposts(board, chess.BLACK)
     score += min(9.0, outposts * 3.0)
     for color in (chess.WHITE, chess.BLACK):
         if len(board.pieces(chess.BISHOP, color)) >= 2:
             score += 3.0
         if chess.square_file(board.king(color)) in (2, 6):
             score += 1.5
-    white_space = _space(board, chess.WHITE)
-    black_space = _space(board, chess.BLACK)
-    score += min(8.0, abs(white_space - black_space) * 0.25)
+    if space_white is None:
+        space_white = _space(board, chess.WHITE)
+    if space_black is None:
+        space_black = _space(board, chess.BLACK)
+    score += min(8.0, abs(space_white - space_black) * 0.25)
     queens = len(board.pieces(chess.QUEEN, chess.WHITE)) + len(board.pieces(chess.QUEEN, chess.BLACK))
     if queens:
         score += 4.0
@@ -333,27 +341,105 @@ def _endgame(board: chess.Board, color: chess.Color) -> float:
     return max(0.0, min(100.0, score))
 
 
+# Side features depend only on piece placement, so they can be cached by
+# board FEN. In a real game the "after" position of one move is the "before"
+# position of the next, and repetition draws revisit the same placements
+# many times; without this cache pawn/space/outpost work was repeated up
+# to three times per move.
+_SIDE_CACHE: dict[tuple[str, bool], dict[str, float]] = {}
+_RICHNESS_CACHE: dict[str, float] = {}
+_CACHE_LIMIT = 20000
+
+
+def _side_snapshot(board: chess.Board, color: chess.Color) -> dict[str, float]:
+    key = (board.board_fen(), color)
+    cached = _SIDE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    snapshot = {
+        "pawn_structure": _pawn_structure(board, color),
+        "space": _space(board, color),
+        "center": _center_control(board, color),
+        "harmony": _harmony(board, color),
+        "king_safety": _king_safety(board, color),
+        "mobility": _mobility(board, color),
+        "outposts": float(_outposts(board, color)),
+    }
+    if len(_SIDE_CACHE) >= _CACHE_LIMIT:
+        _SIDE_CACHE.clear()
+        _RICHNESS_CACHE.clear()
+    _SIDE_CACHE[key] = snapshot
+    return snapshot
+
+
+def _richness_cached(board: chess.Board, white: dict[str, float], black: dict[str, float]) -> float:
+    key = board.board_fen()
+    cached = _RICHNESS_CACHE.get(key)
+    if cached is None:
+        cached = _richness(
+            board,
+            space_white=white["space"],
+            space_black=black["space"],
+            outposts=int(white["outposts"] + black["outposts"]),
+        )
+        _RICHNESS_CACHE[key] = cached
+    return cached
+
+
+def _clamp100(value: float) -> float:
+    return max(0.0, min(100.0, value))
+
+
 def position_features(before: chess.Board, after: chess.Board, mover: chess.Color, phase: str) -> dict[str, float | None]:
+    """Mover-relative features: deltas (after - before) for the mover.
+
+    The previous version averaged absolute after-position features for both
+    sides, which gave the opponent's structure/space positive weight (so
+    worsening the opponent could lower your score) and credited every move
+    with the inherited position quality. Now the mover gains when their own
+    pawn structure, space and centre control improve, or when the
+    opponent's worsen; board-level richness is the only game-level term.
+    """
     opponent = not mover
-    strategic = (
-        _pawn_structure(after, mover) * 0.20
-        + _pawn_structure(after, opponent) * 0.14
-        + _space(after, mover) * 0.13
-        + _space(after, opponent) * 0.10
-        + _center_control(after, mover) * 0.08
-        + _center_control(after, opponent) * 0.05
-        + _richness(after) * 0.30
+    mover_before = _side_snapshot(before, mover)
+    mover_after = _side_snapshot(after, mover)
+    opp_before = _side_snapshot(before, opponent)
+    opp_after = _side_snapshot(after, opponent)
+
+    strategic_delta = (
+        0.35 * (mover_after["pawn_structure"] - mover_before["pawn_structure"])
+        + 0.25 * (mover_after["space"] - mover_before["space"])
+        + 0.15 * (mover_after["center"] - mover_before["center"])
+        + 0.15 * (opp_before["pawn_structure"] - opp_after["pawn_structure"])
+        + 0.10 * (opp_before["space"] - opp_after["space"])
     )
-    harmony = (_harmony(after, mover) + _harmony(after, opponent)) / 2.0
+    white_after = mover_after if mover == chess.WHITE else opp_after
+    black_after = opp_after if mover == chess.WHITE else mover_after
+    richness = _richness_cached(after, white_after, black_after)
+    strategic = _clamp100(52.0 + strategic_delta * 1.15 + (richness - 62.0) * 0.28)
+
+    harmony_delta = mover_after["harmony"] - mover_before["harmony"]
+    harmony = _clamp100(
+        50.0 + harmony_delta * 1.6 + (mover_after["harmony"] - 55.0) * 0.35
+    )
     attacking = _attack(after, mover)
-    endgame = _endgame(after, mover) if phase == "endgame" else None
+    endgame: float | None = None
+    endgame_delta: float | None = None
+    if phase == "endgame":
+        endgame_after = _endgame(after, mover)
+        endgame_before = _endgame(before, mover)
+        endgame_delta = endgame_after - endgame_before
+        endgame = _clamp100(0.65 * endgame_after + 0.35 * (50.0 + endgame_delta * 1.5))
     return {
-        "strategic": max(0.0, min(100.0, strategic)),
+        "strategic": strategic,
         "harmony": harmony,
         "attacking": attacking,
         "endgame": endgame,
-        "king_safety": (_king_safety(after, mover) + _king_safety(after, opponent)) / 2.0,
-        "mobility": (_mobility(after, mover) + _mobility(after, opponent)) / 2.0,
+        "king_safety": mover_after["king_safety"],
+        "mobility": mover_after["mobility"],
+        "strategic_delta": strategic_delta,
+        "harmony_delta": harmony_delta,
+        "endgame_delta": endgame_delta,
     }
 
 

@@ -41,12 +41,62 @@ def _best_mover_score(ev: PositionEval, color: chess.Color) -> float:
     return score if color == chess.WHITE else -score
 
 
-def _sound_sacrifice(cpl: int | None, eval_after_mover: float, after: chess.Board, color: chess.Color) -> bool:
-    if cpl is not None and cpl <= 140:
-        return True
-    if eval_after_mover >= -160:
-        return True
+def _winprob_from_cp(cp_mover: float) -> float:
+    """Logistic win probability (Lichess-style scale) for a centipawn eval
+    from the mover's perspective."""
+    cp = max(-1500.0, min(1500.0, float(cp_mover)))
+    return 1.0 / (1.0 + math.exp(-cp / 271.0))
+
+
+def _winprob_from_mate(mate_mover: int | None) -> float | None:
+    """Win probability for a mate-in-N score, decayed by distance so that
+    mate-in-1 and mate-in-5 are close but not identical (the old binary
+    CPL treated them as equal, and a mate for the wrong side as a full
+    1000cp loss)."""
+    if mate_mover is None:
+        return None
+    if mate_mover > 0:
+        return max(0.90, 0.995 - 0.0015 * (mate_mover - 1))
+    if mate_mover < 0:
+        return min(0.10, 0.005 + 0.0015 * (-mate_mover - 1))
+    return 0.005
+
+
+def _mover_winprob(cp_white: float | None, mate_white: int | None, color: chess.Color) -> float:
+    mate_mover = None
+    if mate_white is not None:
+        mate_mover = mate_white if color == chess.WHITE else -mate_white
+    from_mate = _winprob_from_mate(mate_mover)
+    if from_mate is not None:
+        return from_mate
+    cp_mover = float(cp_white or 0.0)
+    if color == chess.BLACK:
+        cp_mover = -cp_mover
+    return _winprob_from_cp(cp_mover)
+
+
+def _entry_winprob(entry: dict, color: chess.Color) -> float:
+    return _mover_winprob(entry.get("cp_white"), entry.get("mate_white"), color)  # type: ignore[arg-type]
+
+
+def _sound_sacrifice(
+    winprob_loss_pp: float | None,
+    eval_after_mover: float,
+    after: chess.Board,
+    color: chess.Color,
+) -> bool:
+    """A sacrifice is sound when the move itself loses little win
+    probability, or when the resulting position still rates at least equal
+    for the mover despite a larger loss (compensation the loss metric may
+    undervalue), or when it mates. The previous test (cpl <= 140 OR
+    eval >= -160) passed almost any move to a non-losing static eval --
+    including hanging a queen on a square the opponent simply declined
+    to capture -- which produced phantom sacrifices in quiet games."""
     if after.is_checkmate() and after.turn != color:
+        return True
+    if winprob_loss_pp is not None and winprob_loss_pp <= 12.0:
+        return True
+    if eval_after_mover >= 0.0 and winprob_loss_pp is not None and winprob_loss_pp <= 35.0:
         return True
     return False
 
@@ -57,6 +107,7 @@ def build_records(
     evals: dict[str, PositionEval],
 ) -> list[MoveRecord]:
     records: list[MoveRecord] = []
+    previous_winprob_loss_pp = 0.0
 
     for index, move in enumerate(moves):
         before = positions[index]
@@ -69,12 +120,24 @@ def build_records(
         is_best = best_move_uci == move.uci()
         best_mover = _best_mover_score(before_eval, color)
         played_mover = _mover_score(after_eval, color)
-        cpl: int | None
-        if abs(best_mover) >= MATE_CP or abs(played_mover) >= MATE_CP:
-            cpl = 0 if (best_mover > 0 and played_mover > 0) or (best_mover < 0 and played_mover < 0) else 1000
+        # Win-probability loss replaces raw centipawn loss: raw cp saturates
+        # near mates (mate-in-1 and mate-in-5 both scored 0/1000) and
+        # exaggerates differences in already-decided positions. `cpl` now
+        # stores win-probability loss in centipawn-equivalents
+        # (10 x percentage-point loss) so existing thresholds keep working;
+        # the raw cp loss and win probabilities are kept in details.
+        if before_eval.multipv:
+            best_entry = before_eval.multipv[0]
+            winprob_best = _entry_winprob(best_entry, color)
         else:
-            cpl = int(round(max(0.0, best_mover - played_mover)))
-            cpl = min(cpl, 1000)
+            winprob_best = _mover_winprob(before_eval.cp_white, before_eval.mate_white, color)
+        winprob_played = _mover_winprob(after_eval.cp_white, after_eval.mate_white, color)
+        winprob_loss_pp = max(0.0, (winprob_best - winprob_played) * 100.0)
+        winprob_before_pos = _mover_winprob(before_eval.cp_white, before_eval.mate_white, color)
+        cpl = int(round(min(1000.0, winprob_loss_pp * 10.0)))
+        cp_loss: int | None = None
+        if abs(best_mover) < MATE_CP and abs(played_mover) < MATE_CP:
+            cp_loss = int(round(max(0.0, best_mover - played_mover)))
 
         best_move_san = None
         if best_move_uci:
@@ -83,19 +146,60 @@ def build_records(
             except ValueError:
                 best_move_san = None
 
-        is_only_move = False
+        # MultiPV win-probability gap between the best and second move:
+        # used both for is_only_move and for creativity-by-uniqueness.
+        multipv_gap_pp = 0.0
+        played_rank: int | None = None
+        for rank, entry in enumerate(before_eval.multipv):
+            if entry.get("move") == move.uci():
+                played_rank = rank
+                break
         if len(before_eval.multipv) >= 2:
-            first = before_eval.multipv[0].get("cp_white")
-            second = before_eval.multipv[1].get("cp_white")
-            if first is not None and second is not None:
-                gap = abs(float(first) - float(second))
-                is_only_move = is_best and gap >= 140.0
+            multipv_gap_pp = max(
+                0.0, (_entry_winprob(before_eval.multipv[0], color) - _entry_winprob(before_eval.multipv[1], color)) * 100.0
+            )
+        is_only_move = bool(is_best and multipv_gap_pp >= 15.0)
+        in_top_moves = played_rank is not None and played_rank < 3
 
         motifs, motif_details = tactics.detect_motifs(before, move, after)
         forcing = tactics.forcing_move(before, move, after)
-        tactical = tactics.tactical_value(motifs, motif_details, is_best, cpl)
-
         features = position_features(before, after, color, phase)
+        if tactics.is_quiet_brilliancy(
+            before, move, after,
+            forcing=forcing,
+            in_top_moves=in_top_moves,
+            winprob_loss_pp=winprob_loss_pp,
+            strategic_delta=float(features.get("strategic_delta") or 0.0),
+        ):
+            motifs.append("quiet_brilliancy")
+            # MOTIF_WEIGHTS order is canonical; rebuild when needed.
+            ordered = [m for m in tactics.MOTIF_WEIGHTS if m in motifs]
+            motifs = ordered + [m for m in motifs if m not in ordered]
+
+        # Outcome gate: outcome-gated motifs (fork/pin/skewer/...) count in
+        # full only when the capture is SEE-positive, the evaluation
+        # improves, the move is engine-confirmed (tiny win-prob loss), or
+        # it mates. Wins of a piece the opponent has just blundered are
+        # discounted separately.
+        move_see = see(before, move) if before.is_capture(move) else 0.0
+        outcome_sound = (
+            "checkmate" in motifs
+            or (before.is_capture(move) and move_see > 0.01)
+            or winprob_played >= winprob_before_pos + 0.02
+            or winprob_loss_pp <= 2.0
+        )
+        tactical = tactics.tactical_value(
+            motifs, motif_details, is_best, cpl,
+            outcome_sound=outcome_sound,
+            hanging_discounted=previous_winprob_loss_pp >= 20.0,
+        )
+        # Drawing a position that was clearly lost is a real saving resource.
+        # A stalemate from an equal or winning position is not a bonus.
+        stalemate_save = after.is_stalemate() and winprob_before_pos <= 0.25
+        if stalemate_save:
+            motifs.append("stalemate_save")
+            motifs = [m for m in tactics.MOTIF_WEIGHTS if m in motifs]
+            tactical = min(100.0, tactical + 24.0)
         precision = _precision_value(cpl, is_best)
 
         evidence = immediate_evidence(before, move, after, color)
@@ -103,7 +207,7 @@ def build_records(
         material_given = 0.0
         sac_sound = False
         if evidence is not None:
-            sac_sound = _sound_sacrifice(cpl, played_mover, after, color)
+            sac_sound = _sound_sacrifice(winprob_loss_pp, played_mover, after, color)
             initiative = after.is_check() or bool(motifs) or float(features["attacking"] or 0.0) >= 60.0
             if not sac_sound and not initiative:
                 evidence = None
@@ -137,14 +241,37 @@ def build_records(
         creative = 0.0
         if sacrifice is not None:
             creative += 14.0 if sac_sound else 8.0
-        if "underpromotion" in motifs:
+        if "underpromotion" in motifs and (
+            is_best or winprob_loss_pp <= 5.0 or after.is_checkmate() or stalemate_save
+        ):
             creative += 22.0
-        if "en_passant" in motifs:
-            creative += 8.0
+        if stalemate_save:
+            creative += 18.0
         # A move matching the engine's top line is evidence of precision, not
         # originality. Keep creativity tied to distinctive ideas and motifs.
         if not is_best and cpl is not None and cpl <= 30 and motifs:
             creative += 8.0
+        # Rare motifs are originality evidence in their own right.
+        if outcome_sound:
+            if "quiet_brilliancy" in motifs:
+                creative += 16.0
+            if "zwischenzug" in motifs:
+                creative += 12.0
+            if "queen_trap" in motifs:
+                creative += 12.0
+            if "deflection" in motifs:
+                creative += 10.0
+            if "mate_threat" in motifs:
+                creative += 8.0
+        # Uniqueness: a best move far ahead of the second MultiPV line is a
+        # move few players would find. With the heuristic fallback the
+        # played move's rank in the static ranking is the equivalent signal.
+        if is_best and multipv_gap_pp >= 25.0:
+            creative += 12.0
+        elif is_best and multipv_gap_pp >= 15.0:
+            creative += 8.0
+        if played_rank in (1, 2) and winprob_loss_pp <= 5.0 and not motifs:
+            creative += 6.0
         if sacrifice is not None and not before.is_capture(move):
             creative += 10.0
         if "checkmate" in motifs:
@@ -161,7 +288,10 @@ def build_records(
 
         endgame_value = None
         if features["endgame"] is not None:
-            endgame_value = float(features["endgame"]) * 0.8 + precision * 0.2
+            # Conversion-based: position quality plus precision, plus whether
+            # the evaluation was actually held (win probability did not drop).
+            held = max(0.0, min(100.0, 50.0 + (winprob_played - winprob_before_pos) * 200.0))
+            endgame_value = float(features["endgame"]) * 0.5 + precision * 0.3 + held * 0.2
 
         record = MoveRecord(
             ply=index + 1,
@@ -199,11 +329,25 @@ def build_records(
                 "sound": sac_sound,
                 "best_eval": round(best_mover, 1),
                 "played_eval": round(played_mover, 1),
+                "winprob_best": round(winprob_best, 4),
+                "winprob_played": round(winprob_played, 4),
+                "winprob_loss_pp": round(winprob_loss_pp, 2),
+                "cp_loss": cp_loss,
+                "multipv_gap_pp": round(multipv_gap_pp, 2),
+                "played_rank": played_rank,
+                "see": round(move_see, 2) if before.is_capture(move) else None,
+                "outcome_sound": outcome_sound,
             },
         )
         records.append(record)
+        previous_winprob_loss_pp = winprob_loss_pp
 
     _apply_window_sacrifices(records, positions)
+    # Compute beauty first, then apply windmill/combination boosts, then
+    # recompute. Previously _apply_windmill set record.beauty directly and
+    # the single recomputation afterwards overwrote it.
+    for record in records:
+        record.beauty = _beauty_value(record)
     _apply_windmill(records)
     _apply_combinations(records)
     for record in records:
@@ -235,14 +379,22 @@ def _apply_window_sacrifices(records: list[MoveRecord], positions: list[chess.Bo
             continue
         eaten = captured_value(before, move)
         moved_value = piece_value(moved_piece)
-        if moved_value - eaten < 1.5:
+        is_pawn_move = moved_piece.piece_type == chess.PAWN and move.promotion is None
+        floor = 0.9 if is_pawn_move else 1.5
+        if moved_value - eaten < floor:
             continue
         destination = move.to_square
         after = positions[index + 1]
         occupant = after.piece_at(destination)
         if occupant is None or occupant.color != mover:
             continue
-        for lookahead in range(index + 2, min(len(positions), index + 18), 2):
+        # Delayed sacrifices must be realised promptly: the opponent (the
+        # step-2 parity below guarantees opponent replies) captures the
+        # offered piece within 7 plies, the piece sits untouched on the
+        # square in between, and the capture must be SEE-winning at the
+        # moment it happens. The old 17-ply window credited same-square
+        # captures many moves later that had nothing to do with the offer.
+        for lookahead in range(index + 2, min(len(positions), index + 3), 2):
             previous = positions[lookahead - 1]
             current = positions[lookahead]
             if previous.piece_at(destination) != moved_piece:
@@ -254,9 +406,14 @@ def _apply_window_sacrifices(records: list[MoveRecord], positions: list[chess.Bo
                 break
             gain = see(previous, capture)
             deficit = max(0.0, gain - eaten)
-            if gain < 1.5 or deficit < 1.5:
+            if gain < floor or deficit < floor:
                 break
-            sound = _sound_sacrifice(record.cpl, float(record.details.get("played_eval", 0.0)), after, mover)
+            sound = _sound_sacrifice(
+                record.details.get("winprob_loss_pp"),
+                float(record.details.get("played_eval", 0.0)),
+                after,
+                mover,
+            )
             if not sound and not (after.is_check() or record.motifs or record.attacking >= 60.0):
                 break
             kind = classify_sacrifice(before, move, after, deficit, record.motifs, eaten)
@@ -291,9 +448,20 @@ def _apply_windmill(records: list[MoveRecord]) -> None:
             if probe.color == color and "discovered_check" in probe.motifs:
                 discovered += 1
         if discovered >= 3:
-            record.motifs.append("windmill")
+            coherent = any(
+                probe.color == color
+                and "discovered_check" in probe.motifs
+                and probe.details.get("outcome_sound")
+                for probe in records[index:min(index + 8, len(records))]
+            )
+            if not coherent:
+                continue
+            if "windmill" not in record.motifs:
+                record.motifs.append("windmill")
             record.tactical = max(record.tactical, 82.0)
-            record.beauty = max(record.beauty, 78.0)
+            # Beauty is recomputed after this pass in build_records (and
+            # _beauty_value already adds a windmill bonus); setting it here
+            # was previously overwritten by that recomputation.
 
 
 def _apply_combinations(records: list[MoveRecord]) -> None:
@@ -320,8 +488,6 @@ def _apply_combinations(records: list[MoveRecord]) -> None:
             for item in group:
                 if "combination" not in item.motifs:
                     item.motifs.append("combination")
-                if checks >= 4 and "king_hunt" not in item.motifs:
-                    item.motifs.append("king_hunt")
                 item.tactical = max(item.tactical, combined)
                 item.creative = max(item.creative, creative)
             index = probe

@@ -128,6 +128,21 @@ def _engine_eval(board: chess.Board, engine: chess.engine.SimpleEngine, depth: i
     )
 
 
+def _adaptive_depth(board: chess.Board, base_depth: int) -> int:
+    """Spend a little more search on forcing positions, while leaving quiet
+    positions at the requested depth. This is deliberately capped so the
+    default remains predictable in cost."""
+    if board.is_check():
+        return base_depth + 2
+    forcing_options = 0
+    for move in board.legal_moves:
+        if move.promotion is not None or board.is_capture(move) or board.gives_check(move):
+            forcing_options += 1
+            if forcing_options >= 1:
+                return base_depth + 1
+    return base_depth
+
+
 def _heuristic_eval(board: chess.Board) -> PositionEval:
     if board.is_game_over(claim_draw=False):
         return _terminal_eval(board, "heuristic", 1)
@@ -171,7 +186,7 @@ def analyze_positions(
                     pass
                 for index, fen in enumerate(unique_fens, start=1):
                     board = chess.Board(fen)
-                    results[fen] = _engine_eval(board, engine, depth, multipv)
+                    results[fen] = _engine_eval(board, engine, _adaptive_depth(board, depth), multipv)
                     if progress:
                         progress(index, total, fen)
             return results, "stockfish", str(engine_path)

@@ -17,8 +17,9 @@ def select_moments(records: list[MoveRecord], top_n: int = 5) -> list[Moment]:
                 clusters.append(current)
                 current = []
             current.append(record)
-        elif current and record.ply - current[-1].ply <= 2:
-            continue
+        elif current and record.ply - current[-1].ply > 3:
+            clusters.append(current)
+            current = []
     if current:
         clusters.append(current)
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import chess
 
-from .heuristics import material_value, piece_value
+from .heuristics import piece_value
 
 SACRIFICE_BASE = {
     "queen sacrifice": 96.0,
@@ -98,18 +98,22 @@ def immediate_evidence(
     moved_piece = before.piece_at(move.from_square)
     if moved_piece is None:
         return None
+    # A pawn is worth 1.0, so the generic 1.5 floor made pawn sacrifices
+    # unreachable. Pawns use their own floor; every other piece keeps 1.5.
+    is_pawn = moved_piece.piece_type == chess.PAWN and move.promotion is None
+    floor = 0.9 if is_pawn else 1.5
     taken = captured_value(before, move)
     moved_value = piece_value(moved_piece)
     direct_give = max(0.0, moved_value - taken)
     destination_gain = _capture_gain(after, move.to_square, not mover)
     attacked = bool(after.attackers(not mover, move.to_square))
-    check_sacrifice = after.is_check() and attacked and direct_give >= 1.5
-    if direct_give < 1.5:
+    check_sacrifice = after.is_check() and attacked and direct_give >= floor
+    if direct_give < floor:
         return None
     if destination_gain <= 0.01 and not check_sacrifice:
         return None
     giving = min(direct_give, destination_gain) if destination_gain > 0.01 else direct_give
-    if giving < 1.5:
+    if giving < floor:
         return None
     return {
         "material_given": round(giving, 2),
@@ -142,7 +146,7 @@ def classify_sacrifice(
         return "exchange sacrifice"
     if piece.piece_type in (chess.BISHOP, chess.KNIGHT) and ate_value <= 1.5:
         return "piece sacrifice"
-    if piece.piece_type == chess.PAWN and material_given >= 1.5:
+    if piece.piece_type == chess.PAWN and material_given >= 0.9:
         return "pawn sacrifice"
     if "discovered_check" in motifs or "discovered_attack" in motifs:
         return "clearance sacrifice"
@@ -165,7 +169,3 @@ def sacrifice_score(
     if mate:
         score += 8.0
     return max(0.0, min(100.0, score))
-
-
-def mover_material(board: chess.Board, color: chess.Color) -> float:
-    return material_value(board, color)
