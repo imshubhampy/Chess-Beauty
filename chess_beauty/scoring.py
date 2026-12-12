@@ -101,6 +101,7 @@ def _sacrifice_category(records: list[MoveRecord]) -> CategoryScore:
             score=0.0,
             weight=WEIGHTS["sacrificial_beauty"],
             rationale="The game contains no clear material sacrifice.",
+            applicable=False,
         )
     values = [record.sacrificial for record in sacrifices]
     material = sum(record.material_given for record in sacrifices)
@@ -259,6 +260,7 @@ def _endgame_category(records: list[MoveRecord]) -> CategoryScore:
         weight=WEIGHTS["endgame_mastery"],
         rationale=rationale,
         evidence=evidence,
+        applicable=bool(endgame_records),
     )
 
 
@@ -289,12 +291,14 @@ def _substance_factor(records: list[MoveRecord]) -> float:
 
 
 def final_score(categories: list[CategoryScore], records: list[MoveRecord], moments: list[Moment]) -> tuple[float, str]:
-    # Categories that cannot apply (for example, endgame mastery in a game
-    # that ended in the opening) should not lower the game's score by default.
-    applicable = [
-        category for category in categories
-        if category.key != "endgame_mastery" or any(record.endgame is not None for record in records)
-    ]
+    # Categories that could not be demonstrated (for example, endgame mastery
+    # in a game decided in the opening, or sacrifice in a clean positional
+    # game) are removed from the weighted average rather than scored as zero.
+    # This lets quiet or textural games be judged on the dimensions they
+    # actually express without inflating them through the peak term.
+    applicable = [category for category in categories if category.applicable]
+    if not applicable:
+        applicable = list(categories)
     active_weight = sum(category.weight for category in applicable)
     weighted = (
         sum(category.score * category.weight for category in applicable) / active_weight
@@ -307,7 +311,9 @@ def final_score(categories: list[CategoryScore], records: list[MoveRecord], mome
     move_peak = max((record.beauty for record in records if record.beauty >= 35.0), default=0.0)
     peak = max(moment_scores[0] if moment_scores else 0.0, move_peak)
     distinct_events = sum(1 for value in moment_scores if value >= 48.0)
-    event_strength = _clamp(peak * 0.72 + min(24.0, max(0, distinct_events - 1) * 6.0))
+    # The peak already carries the aesthetic evidence; additional distinct
+    # moments add a small, bounded bonus instead of rescaling the peak down.
+    event_strength = _clamp(peak + min(12.0, max(0, distinct_events - 1) * 3.0))
     # Diminishing returns: repeated checks or repeated motif labels do not
     # accumulate linearly, and one brilliant move remains meaningful.
     score = 0.58 * weighted + 0.30 * event_strength + 0.12 * peak

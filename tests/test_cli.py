@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
+from chess_beauty import cli as cli_module
 from chess_beauty.cli import main
 
 PGN = """
@@ -25,7 +28,6 @@ def test_cli_writes_json_and_markdown(tmp_path: Path):
             str(pgn_path),
             "--engine",
             "none",
-            "--quiet",
             "--no-console",
             "--json",
             str(json_path),
@@ -50,7 +52,6 @@ def test_cli_rejects_missing_file(tmp_path: Path):
             str(tmp_path / "missing.pgn"),
             "--engine",
             "none",
-            "--quiet",
             "--no-console",
         ]
     )
@@ -68,8 +69,60 @@ def test_cli_accepts_stdin(monkeypatch, tmp_path: Path, capsys):
             "-",
             "--engine",
             "none",
-            "--quiet",
             "--no-console",
         ]
     )
+    assert code == 0
+
+
+def test_cli_console_shows_metric_scorecard(tmp_path: Path, capsys):
+    pgn_path = tmp_path / "game.pgn"
+    pgn_path.write_text(PGN, encoding="utf-8")
+
+    code = main(["analyze", str(pgn_path), "--engine", "none"])
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert "Artistry scorecard" in output
+    assert "Tactical" in output
+    assert "Precision" in output
+
+
+def test_cli_score_only_prints_final_score(tmp_path: Path, capsys):
+    pgn_path = tmp_path / "game.pgn"
+    pgn_path.write_text(PGN, encoding="utf-8")
+
+    code = main(["analyze", str(pgn_path), "--engine", "none", "--score-only"])
+
+    assert code == 0
+    output = capsys.readouterr().out.strip()
+    assert output.endswith("/100")
+    assert "Artistry scorecard" not in output
+
+
+def test_cli_uninstall_runs_pip(monkeypatch, capsys):
+    calls = []
+
+    def fake_run(command, check=False):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(cli_module.subprocess, "run", fake_run)
+
+    code = main(["uninstall", "--yes"])
+
+    assert code == 0
+    assert calls == [[sys.executable, "-m", "pip", "uninstall", "-y", "chess-beauty-index"]]
+    assert "removed" in capsys.readouterr().out
+
+
+def test_cli_uninstall_cancelled_by_default(monkeypatch):
+    def fail_run(command, check=False):  # pragma: no cover - must not be called
+        raise AssertionError("pip should not run when the user declines")
+
+    monkeypatch.setattr(cli_module.subprocess, "run", fail_run)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+
+    code = main(["uninstall"])
+
     assert code == 0

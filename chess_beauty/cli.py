@@ -2,19 +2,68 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 from rich.console import Console
+from rich.table import Table
 
 from . import __version__
 from .analysis import analyze_game
 from .models import GameAnalysis
 from .pgn import read_games, select_game
 
+FILLED = "█"
+EMPTY = "░"
+PACKAGE_NAME = "chess-beauty-index"
 
-def _print_report(analysis: GameAnalysis, console: Console) -> None:
-    console.print(f"{analysis.cbi:.1f}/100")
+
+def _metric_bar(value: float, width: int = 12) -> str:
+    filled = int(round(max(0.0, min(100.0, value)) / 100.0 * width))
+    return FILLED * filled + EMPTY * (width - filled)
+
+
+def _print_report(analysis: GameAnalysis, console: Console, score_only: bool = False) -> None:
+    if score_only:
+        console.print(f"{analysis.cbi:.1f}/100")
+        return
+    headers = analysis.headers
+    white = headers.get("White", "White")
+    black = headers.get("Black", "Black")
+    console.print()
+    console.print(f"[bold]Chess Beauty Index[/bold]  [dim]{white} vs {black}[/dim]")
+    console.print(
+        f"[bold cyan]{analysis.cbi:.1f}/100[/bold cyan]  "
+        f"[bold]{analysis.verdict}[/bold]  [dim]{analysis.score_bar}[/dim]"
+    )
+    console.print()
+    table = Table(title="Artistry scorecard", title_justify="left", pad_edge=False)
+    table.add_column("Dimension", style="bold")
+    table.add_column("Score", justify="right")
+    table.add_column("Weight", justify="right", style="dim")
+    table.add_column("")
+    for category in analysis.categories:
+        if not category.applicable:
+            table.add_row(category.label, "n/a", f"{category.weight * 100:.0f}%", "[dim]not reached[/dim]")
+            continue
+        table.add_row(
+            category.label,
+            f"{category.score:.1f}",
+            f"{category.weight * 100:.0f}%",
+            _metric_bar(category.score),
+        )
+    console.print(table)
+    if analysis.moments:
+        best = max(analysis.moments, key=lambda moment: moment.score)
+        sequence = " ".join(best.sans)
+        label = f"{best.move_number}{'.' if best.color == 'white' else '...'}"
+        console.print()
+        console.print(f"[bold]Brightest moment[/bold] {label} {sequence} [dim]({best.score:.0f})[/dim]")
+    engine = "Stockfish" if analysis.engine_source == "stockfish" else "heuristic fallback"
+    console.print(
+        f"[dim]Engine: {engine} · depth {analysis.engine_depth} · {analysis.total_plies} plies[/dim]"
+    )
 
 
 def _markdown_report(analysis: GameAnalysis, include_moves: bool = False) -> str:
@@ -40,8 +89,9 @@ def _markdown_report(analysis: GameAnalysis, include_moves: bool = False) -> str
     lines.append("| Dimension | Score | Weight | Why |")
     lines.append("|---|---:|---:|---|")
     for category in analysis.categories:
+        score = f"{category.score:.1f}" if category.applicable else "n/a"
         lines.append(
-            f"| {category.label} | {category.score:.1f} | {category.weight * 100:.0f}% | {category.rationale} |"
+            f"| {category.label} | {score} | {category.weight * 100:.0f}% | {category.rationale} |"
         )
     lines.append("")
     lines.append("## Most beautiful moments")
@@ -111,6 +161,36 @@ def _read_pgn(path: str) -> str:
     return Path(path).read_text(encoding="utf-8-sig")
 
 
+def _uninstall(yes: bool, console: Console) -> int:
+    """Remove CBI and the `cbi` command from the current Python environment."""
+    if not yes:
+        try:
+            answer = input(f"Remove {PACKAGE_NAME} and the cbi command? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in {"y", "yes"}:
+            console.print("Uninstall cancelled.")
+            return 0
+    console.print(f"[bold]Uninstalling {PACKAGE_NAME}...[/bold]")
+    command = [sys.executable, "-m", "pip", "uninstall", "-y", PACKAGE_NAME]
+    try:
+        result = subprocess.run(command, check=False)
+    except OSError as error:
+        Console(stderr=True).print(f"[bold red]Error:[/bold red] {error}")
+        return 1
+    if result.returncode == 0:
+        console.print(
+            f"{PACKAGE_NAME} removed. If you installed from a source checkout, "
+            "you can delete that folder as well."
+        )
+        return 0
+    Console(stderr=True).print(
+        "[bold red]Error:[/bold red] pip could not uninstall. "
+        f"Try manually: {sys.executable} -m pip uninstall {PACKAGE_NAME}"
+    )
+    return result.returncode or 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cbi",
@@ -118,21 +198,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"cbi {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
     analyze = subparsers.add_parser("analyze", help="Analyze a PGN game")
     analyze.add_argument("pgn", help="Path to a PGN file, or - to read standard input")
-    analyze.add_argument("--game-index", type=int, default=0, help="Zero-based index of the game in the PGN")
-    analyze.add_argument("--engine", default="auto", help="auto, none, or a path to a Stockfish executable")
-    analyze.add_argument("--depth", type=int, default=12, help="Stockfish search depth (default 12)")
-    analyze.add_argument("--multipv", type=int, default=3, help="Stockfish MultiPV lines (default 3)")
-    analyze.add_argument("--threads", type=int, default=2, help="Stockfish threads (default 2)")
-    analyze.add_argument("--hash", type=int, default=256, help="Stockfish hash in MB (default 256)")
-    analyze.add_argument("--top", type=int, default=5, help="Number of beautiful moments to report")
-    analyze.add_argument("--json", dest="json_path", help="Write the full JSON analysis to this path")
-    analyze.add_argument("--markdown", dest="markdown_path", help="Write a Markdown report to this path")
-    analyze.add_argument("--include-moves", action="store_true", help="Include the move table in Markdown")
-    analyze.add_argument("--no-moves", action="store_true", help="Omit per-move records from JSON")
-    analyze.add_argument("--quiet", action="store_true", help="Hide the progress indicator")
-    analyze.add_argument("--no-console", action="store_true", help="Do not print the console report")
+    analysis_group = analyze.add_argument_group("analysis")
+    analysis_group.add_argument("--game", dest="game_index", type=int, default=0, help="Zero-based game index in the PGN (default 0)")
+    analysis_group.add_argument("--engine", default="auto", help="auto, none, or a path to Stockfish (default auto)")
+    analysis_group.add_argument("--depth", type=int, default=12, help="Stockfish search depth (default 12)")
+    output_group = analyze.add_argument_group("output")
+    output_group.add_argument("--json", dest="json_path", help="Write the full JSON analysis to this path")
+    output_group.add_argument("--markdown", dest="markdown_path", help="Write a Markdown report to this path")
+    output_group.add_argument("--moves", action="store_true", help="Include the per-move table in the Markdown report")
+    output_group.add_argument("--score-only", action="store_true", help="Print only the final CBI score")
+    output_group.add_argument("--no-console", action="store_true", help="Do not print the console report")
+
+    uninstall = subparsers.add_parser(
+        "uninstall", help="Remove CBI and the cbi command from this Python environment"
+    )
+    uninstall.add_argument("--yes", "-y", action="store_true", help="Skip the confirmation prompt")
     return parser
 
 
@@ -145,18 +228,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     console = Console()
+    if args.command == "uninstall":
+        return _uninstall(yes=args.yes, console=console)
     try:
         text = _read_pgn(args.pgn)
         games = read_games(text=text)
         game = select_game(games, args.game_index)
-        analysis = analyze_game(game, engine_mode=args.engine, depth=args.depth, multipv=args.multipv, threads=args.threads, hash_mb=args.hash, top_n=args.top)
+        analysis = analyze_game(game, engine_mode=args.engine, depth=args.depth)
 
         if not args.no_console:
-            _print_report(analysis, console)
+            _print_report(analysis, console, score_only=args.score_only)
         if args.json_path:
-            _write_json(analysis, args.json_path, include_moves=not args.no_moves)
+            _write_json(analysis, args.json_path, include_moves=True)
         if args.markdown_path:
-            _write_markdown(analysis, args.markdown_path, include_moves=args.include_moves)
+            _write_markdown(analysis, args.markdown_path, include_moves=args.moves)
         return 0
     except (ValueError, IndexError, OSError) as error:
         Console(stderr=True).print(f"[bold red]Error:[/bold red] {error}")

@@ -38,6 +38,20 @@ For development and tests:
 ```powershell
 python -m pip install -e . pytest
 ```
+
+### Uninstall
+
+To remove CBI and the `cbi` command from your Python environment (globally,
+for every project using that environment):
+
+```powershell
+cbi uninstall
+```
+
+Pass `--yes` (`-y`) to skip the confirmation prompt. This runs
+`python -m pip uninstall chess-beauty-index` under the hood. If you installed
+from a source checkout, delete that folder afterwards as well.
+
 ## Stockfish
 
 Stockfish is optional but strongly recommended. CBI looks for it in this order:
@@ -60,7 +74,8 @@ better tactical and positional judgments.
 
 ## Quick Start
 
-Analyze a game. The command prints only the beauty score:
+Analyze a game. The command prints the final beauty score plus the artistic
+scorecard for every dimension:
 
 ```powershell
 python -m chess_beauty analyze examples/opera.pgn
@@ -77,12 +92,12 @@ python -m chess_beauty analyze examples/opera.pgn `
   --depth 12 `
   --json examples/opera.json `
   --markdown examples/opera.md `
-  --include-moves
+  --moves
 ```
 Analyze a different game in a multi-game PGN:
 
 ```powershell
-cbi analyze collection.pgn --game-index 3
+cbi analyze collection.pgn --game 3
 ```
 Read a game from standard input:
 
@@ -96,31 +111,52 @@ cbi analyze game.pgn --engine none
 ```
 ### CLI options
 
+```powershell
+cbi analyze <pgn> [--game N] [--engine auto|none|PATH] [--depth N]
+                [--json PATH] [--markdown PATH] [--moves]
+                [--score-only] [--no-console]
+cbi uninstall [--yes]
+```
+
 | Option | Description |
 |---|---|
 | `pgn` | PGN path, or `-` for standard input. |
-| `--game-index N` | Zero-based index of the game to analyze (default `0`). |
+| `--game N` | Zero-based index of the game to analyze (default `0`). |
 | `--engine auto\|none\|PATH` | Engine selection (default `auto`). |
 | `--depth N` | Stockfish search depth (default `12`). |
-| `--multipv N` | Stockfish MultiPV lines (default `3`). |
-| `--threads N` | Stockfish threads (default `2`). |
-| `--hash MB` | Stockfish hash size (default `256`). |
-| `--top N` | Number of beautiful moments to report (default `5`). |
-| `--json PATH` | Write the full JSON analysis. |
+| `--json PATH` | Write the full JSON analysis (including per-move records). |
 | `--markdown PATH` | Write a Markdown report. |
-| `--include-moves` | Add the per-move table to the Markdown report. |
-| `--no-moves` | Omit per-move records from JSON. |
-| `--quiet` | Hide the progress indicator. |
+| `--moves` | Add the per-move table to the Markdown report. |
+| `--score-only` | Print only the final CBI score. |
 | `--no-console` | Suppress the console report. |
+| `uninstall` | Remove CBI and the `cbi` command from this Python environment. |
+| `--yes`, `-y` | Skip the uninstall confirmation prompt. |
 
 ## Output
 
-The default console output is only the score, for example:
+By default the console report shows the final score, verdict, a visual bar and
+a scorecard with every dimension's score, weight and bar. Dimensions that the
+game could not demonstrate, such as endgame mastery in a short game, are shown
+as `n/a` and excluded from the weighted average instead of counting as zero.
 
 ```text
-85.7/100
+Chess Beauty Index  Paul Morphy vs Duke Karl / Count Isouard
+83.1/100  Beautiful  █████████████████░░░
+
+Artistry scorecard
+┌───────────────────────────┬───────┬────────┬─────────────┐
+│ Dimension                 │ Score │ Weight │             │
+├───────────────────────────┼───────┼────────┼─────────────┤
+│ Tactical brilliance       │  86.8 │    19% │ ██████████░░│
+│ Sacrificial beauty        │  98.5 │    17% │ ████████████│
+│ Creativity and originality│  31.3 │    16% │ ████░░░░░░░░│
+│ ...                       │       │        │             │
+└───────────────────────────┴───────┴────────┴─────────────┘
 ```
-Use `--json` or `--markdown` when you explicitly want a detailed analysis file. Exact scores depend on engine depth and the Stockfish version.
+
+Use `--score-only` for just the number, or `--json` / `--markdown` when you
+explicitly want a detailed analysis file. Exact scores depend on engine depth
+and the Stockfish version.
 
 ## The Scorecard
 
@@ -142,9 +178,13 @@ CBI combines eight dimensions:
 The final score is:
 
 ```text
-CBI = clamp((0.58 Ã— weighted_dimensions + 0.30 Ã— event_strength + 0.12 Ã— peak_moment + small_second_moment_bonus) Ã— substance_factor)
+CBI = clamp((0.58 × weighted_dimensions + 0.30 × event_strength + 0.12 × peak_moment + small_second_moment_bonus) × substance_factor)
 ```
-Distinct detected moments add bounded evidence with diminishing returns. The
+`weighted_dimensions` averages only the dimensions the game could demonstrate:
+an absent sacrifice or an unreached endgame is marked `n/a` and removed from
+the denominator instead of scoring zero. `event_strength` follows the strongest
+moment and adds a bounded bonus for additional distinct moments, so a single
+great move is not penalized while repetition still has diminishing returns. The
 substance factor tempers very short games because a few moves provide limited
 evidence of sustained artistry.
 
@@ -186,7 +226,8 @@ A `GameAnalysis` contains:
 
 - `headers`, `result` and `total_plies`
 - `cbi` and `verdict`
-- `categories`: eight `CategoryScore` objects with rationales and evidence
+- `categories`: eight `CategoryScore` objects with scores, weights, rationales,
+  evidence and an `applicable` flag for dimensions the game could not show
 - `moments`: ranked `Moment` objects with move sequences and explanations
 - `moves`: per-move `MoveRecord` objects including evaluations, motifs,
   sacrifices and beauty scores

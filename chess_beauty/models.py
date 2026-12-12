@@ -100,6 +100,7 @@ class CategoryScore:
     weight: float
     rationale: str
     evidence: list[str] = field(default_factory=list)
+    applicable: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
