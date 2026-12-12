@@ -3,14 +3,16 @@ from __future__ import annotations
 from .models import CategoryScore, Moment, MoveRecord
 
 WEIGHTS = {
-    "tactical_brilliance": 0.14,
-    "sacrificial_beauty": 0.12,
-    "creativity": 0.12,
-    "strategic_depth": 0.18,
-    "piece_harmony": 0.16,
-    "precision": 0.05,
-    "attacking_artistry": 0.12,
-    "endgame_mastery": 0.11,
+    # Beauty is driven primarily by ideas and their realization. Static
+    # position quality and engine agreement are supporting evidence only.
+    "tactical_brilliance": 0.19,
+    "sacrificial_beauty": 0.17,
+    "creativity": 0.16,
+    "strategic_depth": 0.12,
+    "piece_harmony": 0.10,
+    "precision": 0.03,
+    "attacking_artistry": 0.14,
+    "endgame_mastery": 0.09,
 }
 
 LABELS = {
@@ -298,18 +300,20 @@ def final_score(categories: list[CategoryScore], records: list[MoveRecord], mome
         sum(category.score * category.weight for category in applicable) / active_weight
         if active_weight else 0.0
     )
-    best_move = max((record.beauty for record in records), default=0.0)
-    best_sequence = max((moment.score for moment in moments), default=0.0)
-    peak = max(best_sequence, best_move * 0.90)
-    bonus = 0.0
-    if len(moments) >= 2 and moments[1].score >= 60.0:
-        bonus += 2.0
-    if len(moments) >= 3 and moments[2].score >= 56.0:
-        bonus += 2.0
-    sacrifices = sum(1 for record in records if record.sacrifice)
-    if sacrifices >= 2:
-        bonus += 2.0
-    cbi = _clamp((0.62 * weighted + 0.38 * peak + bonus) * _substance_factor(records))
+    # A quiet game may earn credit through strategic/harmony categories, but
+    # a high static feature average alone should not make it a masterpiece.
+    # Moments provide evidence of novelty, tactical clarity and follow-through.
+    moment_scores = sorted((moment.score for moment in moments), reverse=True)
+    move_peak = max((record.beauty for record in records if record.beauty >= 35.0), default=0.0)
+    peak = max(moment_scores[0] if moment_scores else 0.0, move_peak)
+    distinct_events = sum(1 for value in moment_scores if value >= 48.0)
+    event_strength = _clamp(peak * 0.72 + min(24.0, max(0, distinct_events - 1) * 6.0))
+    # Diminishing returns: repeated checks or repeated motif labels do not
+    # accumulate linearly, and one brilliant move remains meaningful.
+    score = 0.58 * weighted + 0.30 * event_strength + 0.12 * peak
+    if len(moment_scores) > 1:
+        score += min(4.0, max(0.0, moment_scores[1] - 55.0) * 0.10)
+    cbi = _clamp(score * _substance_factor(records))
     return round(cbi, 1), verdict_for(cbi)
 
 

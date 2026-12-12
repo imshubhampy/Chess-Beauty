@@ -1,4 +1,4 @@
-# Chess Beauty Index (CBI)
+﻿# Chess Beauty Index (CBI)
 
 The Chess Beauty Index measures how **beautiful** a chess game is, not merely how
 strong it is. Traditional engines answer "who is winning?"; CBI answers questions
@@ -33,13 +33,11 @@ Requires Python 3.10 or newer.
 ```powershell
 python -m pip install -e .
 ```
-
 For development and tests:
 
 ```powershell
 python -m pip install -e . pytest
 ```
-
 ## Stockfish
 
 Stockfish is optional but strongly recommended. CBI looks for it in this order:
@@ -56,25 +54,22 @@ For example, on Windows:
 ```powershell
 $env:CBI_STOCKFISH = "C:\tools\stockfish\stockfish.exe"
 ```
-
 If no engine is found, CBI automatically uses its built-in Python evaluator. The
 fallback is useful for portable or offline use, but Stockfish gives substantially
 better tactical and positional judgments.
 
 ## Quick Start
 
-Analyze a game and print the console report:
+Analyze a game. The command prints only the beauty score:
 
 ```powershell
 python -m chess_beauty analyze examples/opera.pgn
 ```
-
 Use the installed `cbi` command instead:
 
 ```powershell
 cbi analyze examples/opera.pgn
 ```
-
 Write JSON and Markdown reports:
 
 ```powershell
@@ -84,25 +79,21 @@ python -m chess_beauty analyze examples/opera.pgn `
   --markdown examples/opera.md `
   --include-moves
 ```
-
 Analyze a different game in a multi-game PGN:
 
 ```powershell
 cbi analyze collection.pgn --game-index 3
 ```
-
 Read a game from standard input:
 
 ```powershell
 Get-Content game.pgn | cbi analyze -
 ```
-
 Force the heuristic fallback:
 
 ```powershell
 cbi analyze game.pgn --engine none
 ```
-
 ### CLI options
 
 | Option | Description |
@@ -122,53 +113,40 @@ cbi analyze game.pgn --engine none
 | `--quiet` | Hide the progress indicator. |
 | `--no-console` | Suppress the console report. |
 
-## Sample Output
+## Output
+
+The default console output is only the score, for example:
 
 ```text
-CBI  85.7  █████████████████░░░  Masterpiece
-
-Dimension                    Score  Weight
-Tactical brilliance           83.7     14%
-Sacrificial beauty            98.8     12%
-Creativity and originality    50.2     12%
-Strategic depth               64.6     18%
-Piece harmony                 58.6     16%
-Precision                     76.9      5%
-Attacking artistry            60.0     12%
-Endgame mastery               51.3     11%
-
-1. Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#  (score 100)
-   The sequence runs Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#. Rd8# is a sound exchange
-   sacrifice: white invests material to force a mating finish.
+85.7/100
 ```
-
-The exact scores depend on engine depth and the selected Stockfish version.
+Use `--json` or `--markdown` when you explicitly want a detailed analysis file. Exact scores depend on engine depth and the Stockfish version.
 
 ## The Scorecard
+
+The score emphasizes ideas and their realization. Engine precision has a small weight, so routine but flawless play does not dominate. Sequences count as coherent moments rather than piles of independent bonuses; repeated motifs have diminishing returns, and short games are tempered because they provide little evidence of sustained artistry.
 
 CBI combines eight dimensions:
 
 | Dimension | Weight | What it rewards |
 |---|---:|---|
-| Tactical brilliance | 14% | Mating attacks, forced combinations, forks, pins, skewers, discovered attacks and other calculated ideas. |
-| Sacrificial beauty | 12% | Sound material investment, especially queen, exchange, piece and Greek-gift sacrifices. |
-| Creativity and originality | 12% | Non-obvious resources, uncommon motifs and unusual ideas; engine accuracy alone does not count as originality. |
-| Strategic depth | 18% | Pawn structure, space, outposts, imbalances, tension and long-term plans. |
-| Piece harmony | 16% | Coordination, mutual defense, mobility, rook connection and active pieces. |
-| Precision | 5% | Engine agreement and low centipawn loss. Weighted lightly on purpose. |
-| Attacking artistry | 12% | Sustained king pressure, checks, mating threats and forcing play. |
-| Endgame mastery | 11% | King activity, passed pawns, technique and conversion. |
+| Tactical brilliance | 19% | Mating attacks, forced combinations, forks, pins, skewers, discovered attacks and other calculated ideas. |
+| Sacrificial beauty | 17% | Sound material investment, especially queen, exchange, piece and Greek-gift sacrifices. |
+| Creativity and originality | 16% | Non-obvious resources, uncommon motifs and unusual ideas; engine accuracy alone does not count as originality. |
+| Strategic depth | 12% | Pawn structure, space, outposts, imbalances, tension and long-term plans. |
+| Piece harmony | 10% | Coordination, mutual defense, mobility, rook connection and active pieces. |
+| Precision | 3% | Engine agreement and low centipawn loss. Weighted lightly on purpose. |
+| Attacking artistry | 14% | Sustained king pressure, checks, mating threats and forcing play. |
+| Endgame mastery | 9% | King activity, passed pawns, technique and conversion. |
 
 The final score is:
 
 ```text
-CBI = clamp((0.62 × weighted_dimensions + 0.38 × peak_moment + bonuses) × substance_factor)
+CBI = clamp((0.58 Ã— weighted_dimensions + 0.30 Ã— event_strength + 0.12 Ã— peak_moment + small_second_moment_bonus) Ã— substance_factor)
 ```
-
-The peak term ensures that one unforgettable combination can lift an otherwise
-ordinary game. Bonuses reward multiple strong moments and repeated sacrifices.
-The substance factor tempers extremely short games so that a trivial four-ply
-mate is not mistaken for a masterpiece.
+Distinct detected moments add bounded evidence with diminishing returns. The
+substance factor tempers very short games because a few moves provide limited
+evidence of sustained artistry.
 
 Creativity and piece-harmony scores require evidence in the analyzed moves;
 they do not receive fixed baseline points. This keeps accurate but routine play
@@ -179,12 +157,12 @@ ordinary development.
 
 | CBI | Verdict |
 |---:|---|
-| 84–100 | Masterpiece |
-| 74–83.9 | Beautiful |
-| 64–73.9 | Notable |
-| 52–63.9 | Pleasant |
-| 38–51.9 | Uneven |
-| 0–37.9 | Bland |
+| 84â€“100 | Masterpiece |
+| 74â€“83.9 | Beautiful |
+| 64â€“73.9 | Notable |
+| 52â€“63.9 | Pleasant |
+| 38â€“51.9 | Uneven |
+| 0â€“37.9 | Bland |
 
 ## Python API
 
@@ -204,7 +182,6 @@ for moment in analysis.moments:
 
 data = analysis.to_dict(include_moves=True)
 ```
-
 A `GameAnalysis` contains:
 
 - `headers`, `result` and `total_plies`
@@ -249,13 +226,11 @@ chess_beauty/
 examples/          sample PGN games
 tests/             pytest suite
 ```
-
 ## Testing
 
 ```powershell
 pytest
 ```
-
 The suite covers PGN parsing, sacrifice detection, scoring thresholds, the
 heuristic fallback, CLI JSON output and, when Stockfish is available, an
 end-to-end analysis.
@@ -276,14 +251,21 @@ end-to-end analysis.
 
 The `examples/` directory includes:
 
-- `opera.pgn` — Morphy's Opera Game
-- `immortal.pgn` — Anderssen's Immortal Game
-- `game_of_the_century.pgn` — Fischer vs. Byrne, 1956
-- `fools_mate.pgn` — a deliberately trivial mate used for calibration
-- `quiet_draw_engine.pgn` — a low-tactics engine draw
+- `opera.pgn` â€” Morphy's Opera Game
+- `immortal.pgn` â€” Anderssen's Immortal Game
+- `game_of_the_century.pgn` â€” Fischer vs. Byrne, 1956
+- `fools_mate.pgn` â€” a deliberately trivial mate used for calibration
+- `quiet_draw_engine.pgn` â€” a low-tactics engine draw
 
 Generate reports for any of them with:
 
 ```powershell
 cbi analyze examples/immortal.pgn --json reports/immortal.json --markdown reports/immortal.md
 ```
+The design follows chess-aesthetics research emphasizing originality, surprise,
+purposeful effectiveness and coherent themes. Research on perceived brilliancy
+also finds that non-obviousness matters alongside move quality. The weights are
+heuristic and have not been validated against a large panel of human game
+ratings. See [the 2025 aesthetics and creativity scale](https://pmc.ncbi.nlm.nih.gov/articles/PMC12163028/),
+[research on perceived brilliance](https://arxiv.org/abs/2406.11895), and
+[computational chess aesthetics](https://cdn.aaai.org/Workshops/2006/WS-06-04/WS06-04-004.pdf).
