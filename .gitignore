@@ -30,6 +30,8 @@ examples/*.json
 examples/*.md
 *.log
 *.tmp
+.env
+.env.*
 
 .DS_Store
 Thumbs.db

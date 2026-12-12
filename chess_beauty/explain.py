@@ -86,14 +86,14 @@ def explain_move(record: MoveRecord) -> str:
     elif record.strategic >= 70 and record.tactical < 20:
         parts.append("Its beauty is positional: it improves coordination and long-term control.")
     elif record.harmony >= 72 and not record.motifs:
-        parts.append("The move harmonizes the pieces and improves their cooperation.")
+        parts.append("The move improves piece coordination.")
 
     if record.is_best_move:
-        parts.append("Stockfish confirms that the idea is objectively sound.")
+        parts.append("The evaluator rates this as its top move.")
     elif record.cpl is not None and record.cpl <= 20:
         parts.append("The engine rates it almost as strongly as its top choice, so the artistry is backed by precision.")
     elif record.cpl is not None and record.cpl > 120 and record.sacrifice:
-        parts.append("Objectively the investment is risky, but it gives the game its dramatic character.")
+        parts.append("Objectively the investment is risky.")
 
     return " ".join(parts)
 
@@ -122,5 +122,5 @@ def build_summary(cbi: float, verdict: str, categories: list, moments: list[Mome
             f"{' '.join(best.sans)} on move {best.move_number}."
         )
     if record_count < 24:
-        pieces.append("The short length limits how much long-term artistry can accumulate.")
+        pieces.append("With fewer than 24 moves recorded, the score is tempered because there is limited evidence of sustained play.")
     return " ".join(pieces)

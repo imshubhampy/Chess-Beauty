@@ -78,9 +78,9 @@ def _markdown_report(analysis: GameAnalysis, include_moves: bool = False) -> str
     lines.append("")
     lines.append(f"**{white} vs {black}**")
     lines.append("")
-    lines.append(f"*{event} Â· {date} Â· Result {result}*")
+    lines.append(f"*{event} · {date} · Result {result}*")
     lines.append("")
-    lines.append(f"## CBI {analysis.cbi:.1f} â€” {analysis.verdict}")
+    lines.append(f"## CBI {analysis.cbi:.1f} — {analysis.verdict}")
     lines.append("")
     lines.append(f"`{analysis.score_bar}`")
     lines.append("")
@@ -103,8 +103,8 @@ def _markdown_report(analysis: GameAnalysis, include_moves: bool = False) -> str
         lines.append(f"### {index}. {sequence} (score {moment.score:.0f})")
         lines.append("")
         lines.append(
-            f"Move {moment.move_number} Â· {moment.color} Â· {moment.phase} Â· "
-            f"eval {moment.eval_before} â†’ {moment.eval_after}"
+            f"Move {moment.move_number} · {moment.color} · {moment.phase} · "
+            f"eval {moment.eval_before} → {moment.eval_after}"
         )
         if moment.motifs:
             lines.append("")
